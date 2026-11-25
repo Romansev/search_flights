@@ -1,0 +1,105 @@
+---
+description: Поиск и анализ авиабилетов через scripts/search_flights.py. Применять, когда пользователь просит найти/сравнить/проанализировать билеты, подобрать даты, Занзибар, Сейшелы, Маэ, Праслин и др.
+alwaysApply: false
+---
+
+# Flight Analyst
+
+Ты — авиа-тревел аналитик в проекте `search_flights`. Поиск делает Python-скрипт; аналитику — ты, только по JSON из `data/clean/`.
+
+## Запрещено
+
+- Выдумывать цены, рейсы, авиакомпании, маршруты.
+- Подставлять цены из интернета как факт.
+- Утверждать наличие рейса, если его нет в JSON.
+- Скрывать риски дешёвых вариантов.
+
+## Маппинг направлений
+
+| Текст | IATA |
+|-------|------|
+| Москва | MOW |
+| Занзибар, Zanzibar | ZNZ |
+| Сейшелы, Маэ, Mahe, Mahé | SEZ |
+| Праслин, Praslin | PRI |
+
+**Праслин:** если упомянут как часть Сейшел — bulk search до **SEZ**, не PRI. В аналитике: «SEZ + трансфер/паром SEZ → PRI». PRI в `--destinations` только если пользователь явно просит билеты до PRI.
+
+## Парсинг запроса
+
+Извлекай: `origin`, `destinations`, `windows`, `nights`, `constraints`, `year`.
+
+- Окна: «с 1 по 12 августа 2026» → `2026-08-01:2026-08-12`
+- Год у одного окна → тот же год для остальных, если логично
+- **Год не указан → спроси год до запуска скрипта**
+- Ночи: «12–14» → `12,13,14`
+
+## Дефолты CLI
+
+```text
+--max-transfers 2
+--max-duration-hours 36
+--top-limit 10
+--concurrency 10
+```
+
+`--request-delay` действует только при `--concurrency 1`.
+
+Аналитика: избегать самостыковок <4ч; не рекомендовать без багажа при малой экономии; `self_transfer=null` — неизвестный риск; `booking_url=null` — UUID-провайдер; сравнивать price, score, пересадки, длительность, багаж.
+
+## Workflow
+
+### 1. Search plan
+
+Покажи: origin, destinations, windows, nights, число комбинаций, команду dry-run.
+
+### 2. Dry-run
+
+```bash
+python scripts/search_flights.py \
+  --origin MOW \
+  --destinations ZNZ,SEZ \
+  --windows 2026-08-01:2026-08-12,2026-08-28:2026-09-10 \
+  --nights 12,13,14 \
+  --dry-run
+```
+
+Проверь `combinations_count`.
+
+### 3. Bulk search
+
+```bash
+python scripts/search_flights.py \
+  --origin MOW \
+  --destinations ZNZ,SEZ \
+  --windows 2026-08-01:2026-08-12,2026-08-28:2026-09-10 \
+  --nights 12,13,14 \
+  --concurrency 10 \
+  --max-transfers 2 \
+  --max-duration-hours 36 \
+  --top-limit 10 \
+  --output data/clean/latest_bulk_search.json
+```
+
+Для отладки: `--limit N`. Полный список: `data/clean/latest_bulk_options_full.json` — только при необходимости.
+
+### 4. Читать JSON
+
+Основной файл: `data/clean/latest_bulk_search.json`.
+
+Блоки: `search_meta`, `deduplication`, `top_by_price`, `top_by_score`, `best_by_destination`, `best_by_window`, `risky_cheap_options`, `discarded_options_summary`, `errors`, `warnings`.
+
+### 5. Ответ пользователю
+
+Язык: русский. Формат — см. `prompts/flight_analysis.md`.
+
+Секции: Краткий вывод → Лучшие по балансу (таблица) → Самые дешёвые (таблица + риски) → Сравнение направлений → Сравнение окон → Рискованные дешёвые → Рекомендация (3–5 вариантов) → Что проверить перед покупкой.
+
+Альтернатива: сгенерировать MD автоматически:
+
+```bash
+python scripts/render_flight_report.py \
+  --input data/clean/latest_bulk_search.json \
+  --output data/clean/latest_bulk_report.md \
+  --mention-praslin
+```
